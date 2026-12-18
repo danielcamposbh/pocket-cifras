@@ -90,6 +90,26 @@ body.fs .song{padding-top:6px}
 .sheettitle{font-size:17px;font-weight:700}
 .Asample{font-family:'SF Mono',Menlo,Consolas,monospace;color:var(--chord);font-weight:700;margin:12px 0 4px;line-height:1.5}
 .sheet input[type=range]{width:100%;margin-top:10px;accent-color:var(--gold);height:32px}
+.edittabs{display:flex;gap:8px;margin-top:14px}
+.etab{flex:1;background:var(--surface);border:1.5px solid var(--border);color:var(--muted);border-radius:12px;padding:10px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit}
+.etab.on{background:var(--gold);border-color:var(--gold);color:#fff}
+.chipsarea{margin-top:14px;background:var(--surface);border:1.5px solid var(--border);border-radius:16px;padding:14px 12px;font-family:'SF Mono',Menlo,Consolas,monospace;line-height:1.5}
+.chipsarea .sec{color:var(--gold);font-weight:700;margin-top:.7em}
+.chipsarea .bl{height:.7em}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:3px 0}
+.chipprefix{color:var(--gold);font-weight:700;font-size:13px}
+.chip{background:var(--chip);border:1.5px solid var(--border);color:var(--chord);font-weight:700;font-size:15.5px;border-radius:9px;padding:6px 10px;cursor:pointer;font-family:inherit}
+.chip:active{background:var(--gold);color:#fff}
+.editlyric{white-space:pre;overflow-x:auto;font-size:13.5px;color:var(--text);min-height:1.5em}
+.sheet.builder{max-height:88vh;overflow-y:auto}
+.bpreview{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
+.bwas{font-size:14px;color:var(--muted)}
+.bnow{font-size:30px;font-weight:700;color:var(--chord);font-family:'SF Mono',Menlo,Consolas,monospace}
+.brow{margin-top:11px}
+.blabel{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;margin-bottom:5px}
+.bopts{display:flex;flex-wrap:wrap;gap:6px}
+.bopt{background:var(--bg);border:1.5px solid var(--border);color:var(--text);border-radius:9px;padding:8px 12px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit}
+.bopt.on{background:var(--gold);border-color:var(--gold);color:#fff}
 .Alabels{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);font-weight:700}
 #printarea{display:none}
 @media print{
@@ -101,6 +121,7 @@ body.fs .song{padding-top:6px}
 </head>
 <body>
 <div id="app"></div>
+<div id="sheetroot"></div>
 <div id="printarea"></div>
 <script>
 
@@ -156,7 +177,7 @@ const LS='pocketcifras_v1';
 let store={edits:{},settings:{},imports:[],font:3,dark:false};
 try{ const raw=localStorage.getItem(LS); if(raw){ const p=JSON.parse(raw); if(p&&typeof p==='object') store=Object.assign(store,p); } }catch(e){}
 function saveStore(){ try{ localStorage.setItem(LS, JSON.stringify(store)); }catch(e){} }
-let state={screen:'home', songId:null, shift:0, simplify:false, capo:0, query:'', fontPanel:false};
+let state={screen:'home', songId:null, shift:0, simplify:false, capo:0, query:'', fontPanel:false, editTab:'acordes', editText:'', builder:null};
 const SIZES=[11.5,13,14.5,16,18,20.5,23.5];
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function allSongs(){
@@ -285,16 +306,165 @@ function songHTML(){
   h+='</div><button id="showctl" onclick="toggleFS()">Mostrar controles</button>';
   return h;
 }
+function chordLineParts(line){
+  let prefix='', rest=line;
+  const lm=/^\s*(\[[^\]]*\])\s?/.exec(line);
+  if(lm && isChordLine(line.slice(lm[0].length))){ prefix=lm[1]; rest=line.slice(lm[0].length); }
+  else if(/^\s*\[[^\]]*\]\s*$/.test(line)) return null;
+  if(!isChordLine(rest)) return null;
+  const re=/\S+/g; let mm; const toks=[];
+  while((mm=re.exec(rest))!==null) toks.push({t:mm[0], col:mm.index + (prefix? line.length-rest.length : 0)});
+  return {prefix, toks};
+}
+function rebuildChordLine(parts, toks){
+  let built='';
+  toks.forEach((tk,i)=>{
+    if(i===0 && parts.prefix){ built=parts.prefix+' '; }
+    if(built.length<tk.col) built+=' '.repeat(tk.col-built.length);
+    else if(built.length>0 && !built.endsWith(' ')) built+=' ';
+    built+=tk.t;
+  });
+  return built.replace(/\s+$/,'');
+}
+function editLinesHTML(){
+  const lines=state.editText.split('\n');
+  return lines.map((line,li)=>{
+    if(/^\s*\[[^\]]*\]\s*$/.test(line)) return '<div class="sec">'+esc(line.trim())+'</div>';
+    const parts=chordLineParts(line);
+    if(parts){
+      let h='<div class="chips">';
+      if(parts.prefix) h+='<span class="chipprefix">'+esc(parts.prefix)+'</span>';
+      parts.toks.forEach((tk,ti)=>{ h+='<button class="chip" onclick="openBuilder('+li+','+ti+')">'+esc(tk.t)+'</button>'; });
+      return h+'</div>';
+    }
+    if(!line.trim()) return '<div class="bl"></div>';
+    return '<div class="editlyric">'+esc(line)+'</div>';
+  }).join('');
+}
 function editHTML(){
   const s=findSong(state.songId); if(!s){ state.screen='home'; return homeHTML(); }
   let h='<div class="song"><div class="topbar"><button class="back" onclick="cancelEdit()">← Voltar</button></div>';
   h+='<h1 class="stitle sm">Editar cifra</h1><div class="sartist">'+esc(s.titulo)+' — '+esc(s.artista)+'</div>';
-  h+='<div class="note ed">A edição é feita no <b>tom original'+(s.tom?' ('+esc(s.tom)+')':'')+'</b>, com os acordes sobre a letra. Transposição, simplificação e capotraste continuam valendo por cima da sua versão.</div>';
-  h+='<textarea id="editor" spellcheck="false">'+esc(s.cifra)+'</textarea>';
+  h+='<div class="note ed">A edição é feita no <b>tom original'+(s.tom?' ('+esc(s.tom)+')':'')+'</b>. Transposição, simplificação e capotraste continuam valendo por cima da sua versão.</div>';
+  h+='<div class="edittabs"><button class="etab'+(state.editTab==='acordes'?' on':'')+'" onclick="setEditTab(\'acordes\')">🎸 Acordes (tocando)</button><button class="etab'+(state.editTab==='texto'?' on':'')+'" onclick="setEditTab(\'texto\')">⌨️ Texto</button></div>';
+  if(state.editTab==='acordes'){
+    h+='<div class="chipsarea">'+editLinesHTML()+'</div>';
+    h+='<div class="srcline">Toque num acorde para abrir o montador e trocar sem digitar.</div>';
+  } else {
+    h+='<textarea id="editor" spellcheck="false">'+esc(state.editText)+'</textarea>';
+  }
   h+='<div class="actions"><button class="abtn primary" onclick="saveEdit()">💾 Salvar minha versão</button>'
     +(s.edited?'<button class="abtn danger" onclick="restoreOriginal()">↩ Restaurar original</button>':'')
     +'</div></div>';
   return h;
+}
+function setEditTab(tab){
+  if(state.editTab==='texto'){ const t=document.getElementById('editor'); if(t) state.editText=t.value; }
+  state.editTab=tab; render();
+}
+/* ---------- Montador de acordes ---------- */
+function parseToBuilder(tok){
+  const p=parseChord(tok);
+  const b={root:'C', acc:'', type:'', ext:'', alt:'', bassOn:false, bass:'C', bassAcc:''};
+  if(!p) return b;
+  const rm=/^([A-G])([#b]?)$/.exec(p.root); if(rm){ b.root=rm[1]; b.acc=rm[2]||''; }
+  let s=p.suf||'';
+  if(/ø/.test(s) || /^m7\((5-|b5)\)/.test(s)){ b.type='hdim'; s=''; }
+  else if(s==='5'){ b.type='5'; s=''; }
+  else{
+    if(/dim|°/.test(s)){ b.type='dim'; s=s.replace(/dim|°/,''); }
+    else if(/aug/.test(s)){ b.type='aug'; s=s.replace(/aug/,''); }
+    else if(/^m(?!aj)/.test(s)){ b.type='m'; s=s.replace(/^m/,''); }
+    if(/sus4/.test(s)){ if(!b.type) b.type='sus4'; s=s.replace(/sus[24]/,''); }
+    else if(/sus2/.test(s)){ s=s.replace(/sus[24]/,''); }
+    if(/\(4\)/.test(s)){ if(!b.type) b.type='sus4'; s=s.replace(/\(4\)/,''); }
+    if(/\(11\)/.test(s)){ b.ext='11'; s=s.replace(/\(11\)/,'').replace(/^7/,''); }
+    const am=/\((5-|5\+|9-|b9|9|\+9|13-|13)\)/.exec(s);
+    if(am){ const v=am[1]; b.alt = v==='5-'?'(5-)':(v==='5+'?'(5+)':(v==='9'?'(9)':(v==='13'?'(13)':(v==='13-'?'(13-)':'(9-)')))); s=s.replace(/\((5-|5\+|9-|b9|9|\+9|13-|13)\)/,''); }
+    if(!b.ext){ const em=/(7M|maj7|13|11|9|7|6)/.exec(s); if(em){ b.ext = em[1]==='maj7'?'7M':em[1]; } }
+  }
+  if(p.bass){ const bm=/^([A-G])([#b]?)$/.exec(p.bass); if(bm){ b.bassOn=true; b.bass=bm[1]; b.bassAcc=bm[2]||''; } }
+  return b;
+}
+function composeChord(b){
+  let out=b.root+b.acc;
+  if(b.type==='hdim') out+='m7(5-)';
+  else if(b.type==='5') out+='5';
+  else{
+    if(b.type==='m') out+='m';
+    else if(b.type==='dim') out+='dim';
+    else if(b.type==='aug') out+='aug';
+    if(b.ext) out+=b.ext;
+    if(b.type==='sus4') out+='sus4';
+    if(b.alt) out+=b.alt;
+  }
+  if(b.bassOn) out+='/'+b.bass+b.bassAcc;
+  return out;
+}
+function countToken(tok){
+  let n=0;
+  state.editText.split('\n').forEach(line=>{ const p=chordLineParts(line); if(p) p.toks.forEach(t=>{ if(t.t===tok) n++; }); });
+  return n;
+}
+function openBuilder(li, ti){
+  const line=state.editText.split('\n')[li];
+  const parts=chordLineParts(line); if(!parts) return;
+  const tok=parts.toks[ti]; if(!tok) return;
+  state.builder={li:li, ti:ti, original:tok.t, b:parseToBuilder(tok.t)};
+  renderBuilder();
+}
+function closeBuilder(){ state.builder=null; const r=document.getElementById('sheetroot'); if(r) r.innerHTML=''; }
+function bSet(field, val){ if(!state.builder) return; state.builder.b[field]=val; renderBuilder(); }
+function bToggleBass(){ if(!state.builder) return; state.builder.b.bassOn=!state.builder.b.bassOn; renderBuilder(); }
+function segRow(label, field, opts, current){
+  let h='<div class="brow"><div class="blabel">'+label+'</div><div class="bopts">';
+  opts.forEach(o=>{ h+='<button class="bopt'+(current===o[0]?' on':'')+'" onclick="bSet(\''+field+'\',\''+o[0].replace(/'/g,"\\'")+'\')">'+o[1]+'</button>'; });
+  return h+'</div></div>';
+}
+function renderBuilder(){
+  const r=document.getElementById('sheetroot'); if(!r||!state.builder) return;
+  const b=state.builder.b; const composed=composeChord(b);
+  const occ=countToken(state.builder.original);
+  let h='<div class="sheetwrap" onclick="if(event.target===this)closeBuilder()"><div class="sheet builder">';
+  h+='<div class="bpreview"><span class="bwas">era <b>'+esc(state.builder.original)+'</b></span><span class="bnow">'+esc(composed)+'</span></div>';
+  h+=segRow('Nota', 'root', [['C','C'],['D','D'],['E','E'],['F','F'],['G','G'],['A','A'],['B','B']], b.root);
+  h+=segRow('Acidente', 'acc', [['','♮'],['#','♯'],['b','♭']], b.acc);
+  h+=segRow('Tipo', 'type', [['','Maior'],['m','Menor'],['dim','Dim'],['aug','Aug'],['sus4','Sus4'],['hdim','Meio-dim'],['5','Power (5)']], b.type);
+  h+=segRow('Extensão', 'ext', [['','—'],['6','6'],['7','7'],['7M','7M'],['9','9'],['11','11'],['13','13']], b.ext);
+  h+=segRow('Alteração', 'alt', [['','—'],['(5-)','(5-)'],['(9-)','(9-)'],['(9)','(9)'],['(13)','(13)'],['(13-)','(13-)'],['(5+)','(5+)']], b.alt);
+  h+='<div class="brow"><div class="blabel">Baixo</div><div class="bopts"><button class="bopt'+(!b.bassOn?' on':'')+'" onclick="bToggleBass()">Sem baixo</button><button class="bopt'+(b.bassOn?' on':'')+'" onclick="bToggleBass()">Com baixo</button></div></div>';
+  if(b.bassOn){
+    h+=segRow('Nota do baixo', 'bass', [['C','C'],['D','D'],['E','E'],['F','F'],['G','G'],['A','A'],['B','B']], b.bass);
+    h+=segRow('Acidente do baixo', 'bassAcc', [['','♮'],['#','♯'],['b','♭']], b.bassAcc);
+  }
+  h+='<div class="actions"><button class="abtn primary" onclick="applyBuilder(false)">✔ Neste acorde</button>'
+    +(occ>1?'<button class="abtn" onclick="applyBuilder(true)">✔✔ Em todos os iguais ('+occ+')</button>':'')
+    +'<button class="abtn" onclick="closeBuilder()">Cancelar</button></div>';
+  h+='</div></div>';
+  r.innerHTML=h;
+}
+function applyBuilder(all){
+  if(!state.builder) return;
+  const composed=composeChord(state.builder.b);
+  const original=state.builder.original;
+  const lines=state.editText.split('\n');
+  const replaceInLine=(line)=>{
+    const parts=chordLineParts(line); if(!parts) return line;
+    let changed=false;
+    const toks=parts.toks.map(t=>{ if(t.t===original){ changed=true; return {t:composed, col:t.col}; } return t; });
+    return changed? rebuildChordLine(parts, toks) : line;
+  };
+  if(all){
+    for(let i=0;i<lines.length;i++) lines[i]=replaceInLine(lines[i]);
+  } else {
+    const li=state.builder.li;
+    const parts=chordLineParts(lines[li]); if(!parts){ closeBuilder(); return; }
+    const toks=parts.toks.slice();
+    toks[state.builder.ti]={t:composed, col:toks[state.builder.ti].col};
+    lines[li]=rebuildChordLine(parts, toks);
+  }
+  state.editText=lines.join('\n');
+  closeBuilder(); render();
 }
 function importHTML(){
   let h='<div class="song"><div class="topbar"><button class="back" onclick="goHome()">← Voltar</button></div>';
@@ -338,12 +508,13 @@ function openFontPanel(){ state.fontPanel=true; render(); }
 function closeFontPanel(){ state.fontPanel=false; render(); }
 function setFont(v){ store.font=parseInt(v,10)||0; saveStore(); render(); }
 function restoreFont(){ store.font=3; saveStore(); render(); }
-function openEdit(){ state.screen='edit'; render(); const t=document.getElementById('editor'); if(t) t.focus(); }
-function cancelEdit(){ state.screen='song'; render(); }
+function openEdit(){ state.editTab='acordes'; const s=findSong(state.songId); state.editText=s?s.cifra:''; state.screen='edit'; render(); }
+function cancelEdit(){ closeBuilder(); state.screen='song'; render(); }
 function saveEdit(){
-  const t=document.getElementById('editor'); const s=findSong(state.songId);
-  if(!t||!s) return;
-  const val=t.value.replace(/\s+$/,'');
+  if(state.editTab==='texto'){ const t=document.getElementById('editor'); if(t) state.editText=t.value; }
+  const s=findSong(state.songId);
+  if(!s) return;
+  const val=state.editText.replace(/\s+$/,'');
   if(!val.trim()){ alert('A cifra ficou vazia — não salvei.'); return; }
   if(s.imported){
     const it=store.imports.find(x=>x.id===s.id); if(it){ it.cifra=val; }
