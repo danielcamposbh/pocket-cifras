@@ -93,6 +93,15 @@ body.fs .song{padding-top:6px}
 .actions.col .abtn{text-align:center}
 .Asample{font-family:'SF Mono',Menlo,Consolas,monospace;color:var(--chord);font-weight:700;margin:12px 0 4px;line-height:1.5}
 .sheet input[type=range]{width:100%;margin-top:10px;accent-color:var(--gold);height:32px}
+.songtabs{display:flex;gap:8px;margin-top:14px}
+.stab{flex:1;background:var(--surface);border:1.5px solid var(--border);color:var(--muted);border-radius:12px;padding:10px;font-size:15.5px;font-weight:700;cursor:pointer;font-family:inherit}
+.stab.on{background:var(--gold);border-color:var(--gold);color:#fff}
+.letra{margin-top:14px;background:var(--surface);border:1.5px solid var(--border);border-radius:16px;padding:18px 16px;font-family:Nunito,-apple-system,'Segoe UI',sans-serif;line-height:1.6;cursor:pointer}
+.letra .llt{white-space:pre-wrap;min-height:1.6em}
+.letra .llt.ref{font-weight:900}
+.letra .bl{height:.7em}
+.letra .sec{color:var(--gold);font-weight:700;margin-top:.7em}
+body.fs .songtabs{display:none}
 .edittabs{display:flex;gap:8px;margin-top:14px}
 .etab{flex:1;background:var(--surface);border:1.5px solid var(--border);color:var(--muted);border-radius:12px;padding:10px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit}
 .etab.on{background:var(--gold);border-color:var(--gold);color:#fff}
@@ -187,7 +196,7 @@ const LS='pocketcifras_v1';
 let store={edits:{},settings:{},imports:[],font:3,dark:false};
 try{ const raw=localStorage.getItem(LS); if(raw){ const p=JSON.parse(raw); if(p&&typeof p==='object') store=Object.assign(store,p); } }catch(e){}
 function saveStore(){ try{ localStorage.setItem(LS, JSON.stringify(store)); }catch(e){} }
-let state={screen:'home', songId:null, shift:0, simplify:false, capo:0, query:'', fontPanel:false, editTab:'acordes', editText:'', editOriginal:'', builder:null};
+let state={screen:'home', songId:null, shift:0, simplify:false, capo:0, query:'', fontPanel:false, editTab:'acordes', editText:'', editOriginal:'', builder:null, songTab:'cifra'};
 const SIZES=[11.5,13,14.5,16,18,20.5,23.5];
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function allSongs(){
@@ -245,6 +254,25 @@ function renderCifra(song){
     return '<div class="ll">'+esc(l.text)+'</div>';
   }).join('');
 }
+function renderLetra(song){
+  const lines=song.cifra.split('\n');
+  let inRefrain=false; const out=[];
+  const pushSection=(name)=>{ inRefrain=/refr/i.test(name); out.push('<div class="sec">'+esc(name)+'</div>'); };
+  for(const raw of lines){
+    let line=raw;
+    const lm=/^\s*\[([^\]]*)\]\s?/.exec(line);
+    if(lm){
+      const after=line.slice(lm[0].length);
+      if(!after.trim() || isChordLine(after)){ pushSection(lm[1]); continue; }
+      pushSection(lm[1]); line=after;
+    }
+    if(isChordLine(line)) continue;
+    if(line.includes('|')) continue;
+    if(!line.trim()){ out.push('<div class="bl"></div>'); continue; }
+    out.push('<div class="llt'+(inRefrain?' ref':'')+'">'+esc(line.trim())+'</div>');
+  }
+  return out.join('');
+}
 function songKeyLabel(song){
   return { sound:keyAfter(song.tom, state.shift), shapes:keyAfter(song.tom, state.shift-(state.capo||0)) };
 }
@@ -296,6 +324,15 @@ function songHTML(){
   if(!s.encontrada){
     h+='<div class="note nf">Esta música não foi encontrada no CifraClub. A cifra dela entra numa próxima rodada.</div>';
   } else {
+    h+='<div class="songtabs"><button class="stab'+(state.songTab==='cifra'?' on':'')+'" onclick="setSongTab(\'cifra\')">🎸 Cifra</button><button class="stab'+(state.songTab==='letra'?' on':'')+'" onclick="setSongTab(\'letra\')">🎤 Só a letra</button></div>';
+    if(state.songTab==='letra'){
+      h+='<div class="letra" id="cifra" style="font-size:'+(SIZES[store.font]+3)+'px">'+renderLetra(s)+'</div>';
+      h+='<div class="actions">'
+        +'<button class="abtn" onclick="openEdit()">✏️ Editar cifra</button>'
+        +(s.imported?'<button class="abtn danger" onclick="deleteImported()">🗑 Apagar</button>':'')
+        +'</div>';
+      h+='<div class="srcline">Letra extraída da própria cifra · toque para tela cheia · pinça ajusta a fonte</div>';
+    } else {
     h+='<div class="controls" id="controls">'
       +'<div class="ctl"><span class="clabel">Tom</span><button class="tbtn" onclick="transpose(-1)">−</button><span class="kval">'+(k.shapes||'—')+'</span><button class="tbtn" onclick="transpose(1)">+</button></div>'
       +'<div class="ctl"><span class="clabel">Capotraste</span><select onchange="setCapo(this.value)">'+[0,1,2,3,4,5,6,7].map(n=>'<option value="'+n+'"'+(state.capo===n?' selected':'')+'>'+(n===0?'sem':'casa '+n)+'</option>').join('')+'</select></div>'
@@ -312,6 +349,7 @@ function songHTML(){
       +(s.imported?'<button class="abtn danger" onclick="deleteImported()">🗑 Apagar</button>':'')
       +'</div>';
     h+='<div class="srcline">Toque na cifra para tela cheia · pinça ajusta a fonte'+(s.imported?'':' · Fonte: CifraClub')+'</div>';
+    }
   }
   h+='</div><button id="showctl" onclick="toggleFS()">Mostrar controles</button>';
   return h;
@@ -512,8 +550,9 @@ function fontPanelHTML(){
 }
 function currentSettings(){ return {shift:state.shift, simplify:state.simplify, capo:state.capo}; }
 function persistSettings(){ if(state.songId){ store.settings[state.songId]=currentSettings(); saveStore(); } }
+function setSongTab(tab){ state.songTab=tab; render(); }
 function openSong(id){
-  state.songId=id;
+  state.songId=id; state.songTab='cifra';
   const st=store.settings[id]||{shift:0,simplify:false,capo:0};
   state.shift=st.shift||0; state.simplify=!!st.simplify; state.capo=st.capo||0;
   state.screen='song'; state.fontPanel=false; render();
