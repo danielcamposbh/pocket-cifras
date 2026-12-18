@@ -98,6 +98,12 @@ body.fs .song{padding-top:6px}
 .chipsarea .bl{height:.7em}
 .chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:3px 0}
 .chipprefix{color:var(--gold);font-weight:700;font-size:13px}
+.chipprefix.abs{position:absolute;top:6px}
+.pairscroll{overflow-x:auto;margin:1px 0}
+.pair{display:inline-block;min-width:100%;font-family:'SF Mono',Menlo,Consolas,monospace;font-size:14px}
+.pairchords{position:relative;height:31px}
+.chip.abs{position:absolute;top:0;padding:3px 7px;font-size:13.5px}
+.pairlyric{white-space:pre;line-height:1.45;color:var(--text)}
 .chip{background:var(--chip);border:1.5px solid var(--border);color:var(--chord);font-weight:700;font-size:15.5px;border-radius:9px;padding:6px 10px;cursor:pointer;font-family:inherit}
 .chip:active{background:var(--gold);color:#fff}
 .editlyric{white-space:pre;overflow-x:auto;font-size:13.5px;color:var(--text);min-height:1.5em}
@@ -328,18 +334,28 @@ function rebuildChordLine(parts, toks){
 }
 function editLinesHTML(){
   const lines=state.editText.split('\n');
-  return lines.map((line,li)=>{
-    if(/^\s*\[[^\]]*\]\s*$/.test(line)) return '<div class="sec">'+esc(line.trim())+'</div>';
+  let h=''; let i=0;
+  const isLyricLine=(l)=> l.trim() && !/^\s*\[[^\]]*\]\s*$/.test(l) && !chordLineParts(l);
+  while(i<lines.length){
+    const line=lines[i];
+    if(/^\s*\[[^\]]*\]\s*$/.test(line)){ h+='<div class="sec">'+esc(line.trim())+'</div>'; i++; continue; }
     const parts=chordLineParts(line);
     if(parts){
-      let h='<div class="chips">';
-      if(parts.prefix) h+='<span class="chipprefix">'+esc(parts.prefix)+'</span>';
-      parts.toks.forEach((tk,ti)=>{ h+='<button class="chip" onclick="openBuilder('+li+','+ti+')">'+esc(tk.t)+'</button>'; });
-      return h+'</div>';
+      const next=(i+1<lines.length)?lines[i+1]:null;
+      const paired=next!==null && isLyricLine(next);
+      h+='<div class="pairscroll"><div class="pair"><div class="pairchords">';
+      if(parts.prefix) h+='<span class="chipprefix abs" style="left:0">'+esc(parts.prefix)+'</span>';
+      parts.toks.forEach((tk,ti)=>{ h+='<button class="chip abs" style="left:'+tk.col+'ch" onclick="openBuilder('+i+','+ti+')">'+esc(tk.t)+'</button>'; });
+      h+='</div>';
+      if(paired){ h+='<div class="pairlyric">'+esc(next)+'</div>'; i+=2; }
+      else { h+='<div class="pairlyric">&nbsp;</div>'; i++; }
+      h+='</div></div>';
+      continue;
     }
-    if(!line.trim()) return '<div class="bl"></div>';
-    return '<div class="editlyric">'+esc(line)+'</div>';
-  }).join('');
+    if(!line.trim()){ h+='<div class="bl"></div>'; i++; continue; }
+    h+='<div class="editlyric">'+esc(line)+'</div>'; i++;
+  }
+  return h;
 }
 function editHTML(){
   const s=findSong(state.songId); if(!s){ state.screen='home'; return homeHTML(); }
