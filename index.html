@@ -85,6 +85,8 @@ body.fs .song{padding-top:6px}
 .fld input[type=text],.fld select,.fld textarea{width:100%;margin-top:5px;padding:11px 12px;border:1.5px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);font-size:15.5px;font-family:inherit;outline:none}
 .fld textarea{min-height:180px;font-family:'SF Mono',Menlo,Consolas,monospace;font-size:13px;white-space:pre}
 .fld input[type=file]{margin-top:5px;font-size:14px;color:var(--text)}
+.filebtn{display:block;margin-top:14px;background:var(--gold);color:#fff;text-align:center;border-radius:14px;padding:16px 14px;font-size:16.5px;font-weight:700;cursor:pointer}
+.impstatus{margin-top:10px;font-size:14px;color:var(--muted);line-height:1.45;background:var(--surface);border:1.5px dashed var(--border);border-radius:12px;padding:10px 12px}
 .sheetwrap{position:fixed;inset:0;background:rgba(20,15,5,.45);z-index:80;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--surface);color:var(--text);width:100%;max-width:520px;border-radius:20px 20px 0 0;padding:18px 18px 26px;box-shadow:0 -6px 30px rgba(0,0,0,.25)}
 .sheettitle{font-size:17px;font-weight:700}
@@ -527,17 +529,125 @@ function applyBuilder(all){
 function importHTML(){
   let h='<div class="song"><div class="topbar"><button class="back" onclick="goHome()">← Voltar</button></div>';
   h+='<h1 class="stitle sm">Importar cifra</h1>';
-  h+='<div class="note ed">Cole o texto de uma cifra de qualquer lugar (site, mensagem, arquivo) — as linhas de acordes são reconhecidas sozinhas. Ou escolha um arquivo .txt do aparelho.</div>';
+  h+='<label class="filebtn">📂 Escolher arquivo (PDF do CifraClub ou .txt)<input id="imp_file" type="file" accept=".pdf,.txt,application/pdf,text/plain" style="display:none"></label>';
+  h+='<div class="impstatus" id="imp_status">O app lê o arquivo e já preenche nome, artista, tom e a cifra — você só confere e salva. Sem arquivo? Cole o texto mais abaixo.</div>';
   h+='<label class="fld">Título da música *<input id="imp_titulo" type="text" placeholder="Ex.: Terra Seca"></label>';
   h+='<label class="fld">Artista<input id="imp_artista" type="text" placeholder="Ex.: Fraternidade São João Paulo II"></label>';
-  h+='<label class="fld">Momento<select id="imp_momento">'
+  h+='<label class="fld">Momento da celebração (se quiser)<select id="imp_momento">'
+    + '<option value="-1" selected>Minhas cifras (fora da lista da Missa)</option>'
     + MOMENTOS.map((mo,mi)=>'<option value="'+mi+'">'+mo[0]+'</option>').join('')
-    + '<option value="-1" selected>Minhas cifras (fora da lista da Missa)</option></select></label>';
+    + '</select></label>';
   h+='<label class="fld">Tom (se souber)<input id="imp_tom" type="text" placeholder="Ex.: G"></label>';
-  h+='<label class="fld">Arquivo .txt (opcional)<input id="imp_file" type="file" accept=".txt,text/plain"></label>';
   h+='<label class="fld">Texto da cifra *<textarea id="imp_texto" spellcheck="false" placeholder="Cole aqui a cifra, com os acordes sobre a letra..."></textarea></label>';
-  h+='<div class="actions"><button class="abtn primary" onclick="saveImport()">💾 Salvar cifra importada</button></div></div>';
+  h+='<div class="actions"><button class="abtn primary" onclick="saveImport()">💾 Salvar e abrir a cifra</button></div></div>';
   return h;
+}
+/* ---------- Leitura de PDF (CifraClub) ---------- */
+let pdfJsPromise=null;
+function loadPdfJs(){
+  if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if(pdfJsPromise) return pdfJsPromise;
+  pdfJsPromise=new Promise((resolve,reject)=>{
+    const sc=document.createElement('script');
+    sc.src='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    sc.onload=()=>{ try{ window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; resolve(window.pdfjsLib); }catch(e){ reject(e); } };
+    sc.onerror=()=>reject(new Error('load'));
+    document.head.appendChild(sc);
+  });
+  return pdfJsPromise;
+}
+async function parseCifraPDF(file){
+  const lib=await loadPdfJs();
+  const buf=await file.arrayBuffer();
+  const doc=await lib.getDocument({data:buf}).promise;
+  let metaTitle='';
+  try{ const md=await doc.getMetadata(); if(md && md.info && md.info.Title) metaTitle=md.info.Title; }catch(e){}
+  const pagesItems=[];
+  let x0=Infinity;
+  for(let p=1;p<=doc.numPages;p++){
+    const page=await doc.getPage(p);
+    const tc=await page.getTextContent();
+    const styles=tc.styles||{};
+    const items=tc.items.map(it=>{
+      const fam=(styles[it.fontName] && styles[it.fontName].fontFamily)||'';
+      return {str:it.str, x:it.transform[4], y:it.transform[5], w:it.width||0, h:it.height||10, mono:/mono/i.test(fam)};
+    }).filter(it=>it.str.length);
+    items.forEach(it=>{ if(it.x<x0) x0=it.x; });
+    pagesItems.push(items);
+  }
+  if(!isFinite(x0)) x0=0;
+  // largura do caractere mono (mediana dos itens com 4+ caracteres)
+  const ratios=[];
+  pagesItems.flat().forEach(it=>{ if(it.mono && it.str.length>=4 && it.w>0) ratios.push(it.w/it.str.length); });
+  ratios.sort((a,b)=>a-b);
+  const chw=ratios.length? ratios[Math.floor(ratios.length/2)] : 6.3;
+  const rawLines=[];
+  pagesItems.forEach(items=>{
+    const groups={};
+    items.forEach(it=>{
+      const key=Math.round(it.y/4)*4;
+      (groups[key]=groups[key]||[]).push(it);
+    });
+    Object.keys(groups).map(Number).sort((a,b)=>b-a).forEach(key=>{
+      const ls=groups[key];
+      const mono=ls.filter(it=>it.mono);
+      if(mono.length){
+        const canvas=[];
+        mono.slice().sort((a,b)=>a.x-b.x).forEach(it=>{
+          const col=Math.round((it.x-x0)/chw);
+          for(let i=0;i<it.str.length;i++){
+            const p=col+i;
+            while(canvas.length<=p) canvas.push(' ');
+            canvas[p]=it.str[i];
+          }
+        });
+        rawLines.push(canvas.join('').replace(/\s+$/,''));
+      } else {
+        rawLines.push(ls.slice().sort((a,b)=>a.x-b.x).map(it=>it.str).join(' ').trim());
+      }
+    });
+  });
+  // cabeçalho
+  let titulo='', artista='', tom='';
+  const body=[];
+  rawLines.forEach((txt,i)=>{
+    const st=txt.trim();
+    if(i===0){ titulo=st; return; }
+    if(i===1){ artista=st; return; }
+    if(/^(Composição|Afinação)/.test(st)) return;
+    const m=/^Tom:\s*(\S+)/.exec(st);
+    if(m && !tom){ tom=m.group(1); return; }
+    body.push(txt);
+  });
+  while(body.length && !body[0].trim()) body.shift();
+  while(body.length && !body[body.length-1].trim()) body.pop();
+  if((!titulo||!artista) && metaTitle){
+    const mm=/^(.*?)\s+-\s+(.*?)\s+-\s+Cifra Club/.exec(metaTitle);
+    if(mm){ if(!artista) artista=mm[1]; if(!titulo) titulo=mm[2]; }
+  }
+  return {titulo, artista, tom, cifra: body.join('\n')};
+}
+function setImpStatus(msg){ const el=document.getElementById('imp_status'); if(el) el.textContent=msg; }
+async function handleImpFile(file){
+  if(!file) return;
+  const isPDF=/\.pdf$/i.test(file.name)||file.type==='application/pdf';
+  if(!isPDF){
+    const r=new FileReader();
+    r.onload=()=>{ const t=document.getElementById('imp_texto'); if(t) t.value=String(r.result||''); setImpStatus('Arquivo de texto carregado — preencha título e artista e salve.'); };
+    r.readAsText(file);
+    return;
+  }
+  setImpStatus('⏳ Analisando o PDF...');
+  try{
+    const res=await parseCifraPDF(file);
+    const set=(id,v)=>{ const el=document.getElementById(id); if(el && v) el.value=v; };
+    set('imp_titulo', res.titulo); set('imp_artista', res.artista); set('imp_tom', res.tom);
+    set('imp_texto', res.cifra);
+    if(res.cifra.trim()) setImpStatus('✔ PDF lido: "'+(res.titulo||'sem título')+'"'+(res.tom?' · Tom '+res.tom:'')+'. Confira os campos, escolha o momento se quiser, e salve.');
+    else setImpStatus('O PDF abriu, mas não achei texto de cifra nele (pode ser PDF de imagem/foto). Nesse caso, cole o texto da cifra no campo abaixo.');
+  }catch(e){
+    setImpStatus('Não consegui ler este PDF agora (a leitura precisa de internet na primeira vez). Você pode colar o texto da cifra no campo abaixo.');
+  }
 }
 function fontPanelHTML(){
   return '<div class="sheetwrap" onclick="if(event.target===this)closeFontPanel()"><div class="sheet">'
@@ -733,7 +843,7 @@ document.addEventListener('input', e=>{
   }
   if(e.target && e.target.id==='imp_file'){
     const f=e.target.files && e.target.files[0];
-    if(f){ const r=new FileReader(); r.onload=()=>{ const t=document.getElementById('imp_texto'); if(t) t.value=String(r.result||''); }; r.readAsText(f); }
+    if(f) handleImpFile(f);
   }
 });
 document.addEventListener('click', e=>{
