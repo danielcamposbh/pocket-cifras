@@ -527,7 +527,7 @@ function applyBuilder(all){
   closeBuilder(); render();
 }
 function importHTML(){
-  let h='<div class="song"><div class="topbar"><button class="back" onclick="goHome()">← Voltar</button></div>';
+  let h='<div class="song"><div class="topbar"><button class="back" onclick="cancelImport()">← Voltar</button></div>';
   h+='<h1 class="stitle sm">Importar cifra</h1>';
   h+='<label class="filebtn">📂 Escolher arquivo (PDF do CifraClub ou .txt)<input id="imp_file" type="file" accept=".pdf,.txt,application/pdf,text/plain" style="display:none"></label>';
   h+='<div class="impstatus" id="imp_status">O app lê o arquivo e já preenche nome, artista, tom e a cifra — você só confere e salva. Sem arquivo? Cole o texto mais abaixo.</div>';
@@ -628,6 +628,23 @@ async function parseCifraPDF(file){
   return {titulo, artista, tom, cifra: body.join('\n')};
 }
 function setImpStatus(msg){ const el=document.getElementById('imp_status'); if(el) el.textContent=msg; }
+function impVal(id){ const el=document.getElementById(id); return el? String(el.value||'').trim():''; }
+function importDirty(){ return !!(impVal('imp_titulo')||impVal('imp_artista')||impVal('imp_tom')||impVal('imp_texto')); }
+function cancelImport(){
+  closeBuilder();
+  if(!importDirty()){ goHome(); return; }
+  const saveable=!!(impVal('imp_titulo') && impVal('imp_texto'));
+  const r=document.getElementById('sheetroot'); if(!r){ goHome(); return; }
+  let btns='';
+  if(saveable) btns+='<button class="abtn primary" onclick="closeBuilder();saveImport()">💾 Salvar e abrir a cifra</button>';
+  btns+='<button class="abtn" onclick="closeBuilder()">Continuar aqui</button>';
+  btns+='<button class="abtn danger" onclick="discardImport()">🗑 Descartar e sair</button>';
+  r.innerHTML='<div class="sheetwrap" onclick="if(event.target===this)closeBuilder()"><div class="sheet">'
+    +'<div class="sheettitle">'+(saveable?'Salvar a cifra importada?':'Sair sem salvar?')+'</div>'
+    +'<p class="exittext">'+(saveable?'Você importou/preencheu os campos e ainda não salvou.':'Falta o título ou o texto da cifra pra poder salvar — mas você já preencheu parte dos campos.')+'</p>'
+    +'<div class="actions col">'+btns+'</div></div></div>';
+}
+function discardImport(){ closeBuilder(); goHome(); }
 async function handleImpFile(file){
   if(!file) return;
   const isPDF=/\.pdf$/i.test(file.name)||file.type==='application/pdf';
